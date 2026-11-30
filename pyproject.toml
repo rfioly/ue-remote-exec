@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ue-remote-exec"
+version = "0.1.0"
+description = "Talk to a running Unreal Engine 5 editor over its built-in Python Remote Execution channel — no plugin, no C++, no C#."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "Apache-2.0" }
+authors = [{ name = "rfioly" }]
+keywords = ["unreal", "unreal-engine", "ue5", "remote-execution", "automation"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Testing",
+]
+dependencies = []
+
+[project.scripts]
+ue-remote = "ue_remote_exec.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/rfioly/ue-remote-exec"
+Source = "https://github.com/rfioly/ue-remote-exec"
+"Used by" = "https://github.com/rfioly/ue5-editor-agent"
+
+[tool.setuptools]
+packages = ["ue_remote_exec"]

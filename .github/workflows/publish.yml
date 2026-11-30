@@ -1,0 +1,51 @@
+name: publish
+
+# Trusted Publishing (OIDC) -- no API token is stored anywhere.
+#
+# PyPI side, add a *pending publisher* at https://pypi.org/manage/account/publishing/
+# with exactly these five values:
+#
+#   PyPI Project Name : ue-remote-exec
+#   Owner             : rfioly
+#   Repository name   : ue-remote-exec
+#   Workflow name     : publish.yml
+#   Environment name  : pypi
+#
+# Then create a GitHub release; this workflow publishes automatically.
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  build:
+    name: build and publish to PyPI
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write   # required for the OIDC exchange
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: check the tag matches the version
+        shell: bash
+        run: |
+          version=$(grep -m1 '^version = ' pyproject.toml | sed -E 's/.*"(.*)".*/\1/')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match pyproject version $version"
+            exit 1
+          fi
+          echo "tag and version agree on $version"
+
+      - name: build
+        run: |
+          python -m pip install --upgrade build
+          python -m build
+
+      - name: publish
+        uses: pypa/gh-action-pypi-publish@release/v1
