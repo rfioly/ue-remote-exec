@@ -92,6 +92,10 @@ as "normal networking".
 
 Two corollaries worth knowing:
 
+- The TTL is also `0` by default (`RemoteExecutionMulticastTtl = 0`), and per the
+  engine's own header comment, *0 is limited to the local host*. So "remote"
+  execution is machine-local on **two** independent settings out of the box. For
+  LAN use you must change both the bind address and the TTL, then restart.
 - The editor's `pong` is **broadcast back to the multicast group**, not unicast to
   the requester. You must call `IP_ADD_MEMBERSHIP` yourself *and* bind port 6766.
   Multicast delivery matches on group address plus port, so binding a random port
