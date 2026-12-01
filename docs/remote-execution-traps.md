@@ -273,6 +273,34 @@ addresses and works down will spend its whole timeout budget failing.
 **Editor fix:** Project Settings → Plugins → Python → Advanced → **Multicast Bind
 Address** = `0.0.0.0`, **Multicast TTL** = `1`, restart.
 
+### The comment in the engine's own copy says the wrong thing
+
+This one is worth a paragraph because it is the reason so many people try the wrong
+value first. Here is the constant as it ships in the engine you just installed
+(`Content/Python/remote_execution.py:26`):
+
+```python
+DEFAULT_MULTICAST_BIND_ADDRESS = '127.0.0.1'   # ... or 0.0.0.0 to bind to all adapters
+```
+
+And here is the same line in the copy vendored inside
+[EpicGames/BlenderTools](https://github.com/EpicGames/BlenderTools/blob/main/send2ue/dependencies/remote_execution.py#L27),
+which is Epic's own repository:
+
+```python
+DEFAULT_MULTICAST_BIND_ADDRESS = '127.0.0.1'   # ... or 127.0.0.1 to bind to all adapters
+```
+
+`0.0.0.0` became `127.0.0.1`. The sentence now says "set it to the value it already
+has". Four repositories on GitHub carry that corrupted line verbatim — they vendored
+from BlenderTools, not from the engine. So a user who reads the copy they can actually
+find is told that the one setting that fixes their problem is a no-op.
+
+The behaviour is unchanged (`'127.0.0.1'` is the default either way, and the code below
+it has the same three uses), but the comment is the only documentation this setting has
+ever had. That is how a one-word typo turns into a decade of "have you tried 0.0.0.0?"
+threads where half the answers are "I tried, it didn't work".
+
 ### The pong is broadcast to the group, not unicast back to you
 
 `BroadcastPongMessage` calls `BroadcastMessage`, which at line 427 does:
@@ -435,8 +463,10 @@ Being straight with you about the state of the art:
 - **Trap 2** (TCP direction) has been described in several places.
 - **Trap 3** (bind address) is best covered by
   [sam-david/unreal-mcp PR #2](https://github.com/sam-david/unreal-mcp/pull/2), which
-  also has a cleaner measurement table. The TTL-as-a-second-switch part I have not seen
-  anywhere else.
+  also has a cleaner measurement table. Two parts I have not seen elsewhere: the TTL as
+  an independent second switch (`RemoteExecutionMulticastTtl = 0`, so "remote" execution
+  is host-local until you change it too), and the corrupted comment in the BlenderTools
+  copy, which is where at least four other repositories vendored it from.
 - **Trap 1** (the 8192 framing bug in Epic's own client) I could not find written down
   anywhere. GitHub code search for the constant in a remote-execution context returns
   nothing relevant, and no issue in any of the Unreal MCP repositories mentions 8192.
