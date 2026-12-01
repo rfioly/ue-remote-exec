@@ -41,5 +41,64 @@ Correctness and documentation. Nine new tests, no API changes.
   `bytes`, and a frame larger than 8192 bytes must parse identically under every
   chunking from 1 byte to 100 KB.
 
+## [0.3.0] — 2026-12-01
+
+A diagnostic script, a sixth trap, and the measurement that explains the
+longest-running bug report in this ecosystem.
+
+### Added
+
+- **`docs/diagnose-discovery.py`** — eight stages, standard library only, one
+  file, no install, because it has to run inside a broken environment. Stages 0
+  through 7 bisect discovery from "can this platform deliver a loopback group
+  datagram at all" to "did the editor dial back over TCP". Exit code 2 means the
+  local socket is broken, 1 means the network is fine and the editor did not
+  answer, 0 means the protocol works and the bug is in your tool. Verified end to
+  end on Windows 10 against a live UE 5.8.2 editor, and on Kali 7.1.5 against a
+  stub editor, on the same day.
+- `tests/test_diagnose.py` — nine tests that keep the script honest: it must
+  speak the library's constants, must not send `dest: "*"`, must not call the
+  dead ioctl, must import only the standard library, and its stage 0 verdict is
+  cross-checked against a second, independently written measurement.
+- `docs/diagnose-discovery.py` ships in the sdist and on GitHub, not in the
+  wheel, because it is not a module.
+
+### Fixed
+
+- **`dest: "*"` matches no node.** `PassesReceiveFilter`
+  (`PythonScriptRemoteExecution.cpp:122-125`) is
+  `!Source.Equals(InNodeId) && (Dest.IsEmpty() || Dest.Equals(InNodeId))` — an
+  empty `dest` means "everyone", a literal asterisk means "a node whose id is an
+  asterisk". The first version of the diagnostic sent `"*"` and silently tested
+  nothing. GitHub code search finds it in 31 repositories; the engine's own
+  client never sends it.
+
+### Documented
+
+- **The sixth trap: the same bind address filters group delivery on Linux and
+  does not on Windows.** Five repetitions per cell, same code, same group, only
+  the receiving `bind()` address changing:
+
+  | Receiver bound to | Windows 10 | Kali / Linux 7.1.5 |
+  |---|---|---|
+  | `0.0.0.0` | 5/5 | 5/5 |
+  | `127.0.0.1` | 5/5 | **0/5** |
+  | the machine's own NIC address | 0/5 | 0/5 |
+
+  `IP_PKTINFO` shows the datagram's destination is `239.0.0.1` and its local
+  address is `127.0.0.1`; Linux resolves that contradiction by dropping the
+  packet, with no error, while `ss -ulpn` still shows the socket listening.
+  `SO_REUSEADDR` versus `SO_REUSEPORT` changes nothing, and `ip maddr show lo`
+  lists the membership either way. This is a mechanism, not a claim about every
+  report in `EpicGames/BlenderTools#695` — but it produces exactly those
+  symptoms, and it explains why the engine's `127.0.0.1` default survived: it
+  works on the platform most people test on.
+- README's "things that go wrong" went from four to five, and gained a "when
+  discovery finds nothing" section with the script's real output.
+- The long article gained an appendix documenting the script, the
+  `IP_MULTICAST_IF`-is-accepted-but-unusable table, and why stage 7 must send an
+  empty `dest`.
+
+[0.3.0]: https://github.com/rfioly/ue-remote-exec/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/rfioly/ue-remote-exec/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/rfioly/ue-remote-exec/releases/tag/v0.1.0

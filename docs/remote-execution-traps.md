@@ -317,6 +317,52 @@ The editor does not remember who pinged it. Therefore:
 - Binding 6766 alongside other processes is fine — with `SO_REUSEADDR` the kernel
   delivers each datagram to every member of the group.
 
+### The same bind address filters group traffic on Linux and does not on Windows
+
+This one is not in any of the threads I read, including the ones that quote measurement
+tables, and it explains the shape of the complaints: the same settings behave differently
+on different operating systems.
+
+A receiver binds a local address, then joins the group on loopback, then someone sends one
+datagram to `239.0.0.1`. Five repeats per cell, both machines on real hardware, `send`
+always from loopback so only the bind address varies:
+
+| Receiver bind | Windows 10 | Linux (Kali, kernel 7.1.5) |
+|---|---|---|
+| `0.0.0.0` | 5/5 | 5/5 |
+| `127.0.0.1` | **5/5** | **0/5** |
+| the machine's own NIC address | 0/5 | 0/5 |
+
+Windows ignores the bind address and delivers to the group member anyway. Linux does not:
+the socket is bound to `127.0.0.1`, the datagram's destination is `239.0.0.1`, and the
+kernel drops it. `IP_PKTINFO` shows exactly that:
+
+```
+destination address of the datagram = 239.0.0.1
+local address (spec_dst)            = 127.0.0.1
+```
+
+`socket.SO_REUSEADDR` versus `SO_REUSEPORT` makes no difference to any of this — I ran the
+matrix both ways and got the same numbers, and so does `ip maddr show lo`, which lists
+`239.0.0.1` as joined either way. Membership is not the problem. The bind is.
+
+**Why this matters for the setting described above.** `RemoteExecutionMulticastBindAddress`
+defaults to `127.0.0.1`, and feeds `BoundToAddress` as well as `JoinedToGroup` and
+`WithMulticastInterface`. On Windows that combination works — which is why the default has
+survived. On Linux the identical configuration binds the discovery socket to `127.0.0.1`
+and then never receives a single group datagram, while every other stage of the setup
+looks correct: the membership is joined, `ss -ulpn` shows the socket listening, and
+nothing logs an error.
+
+I am not claiming that every "works on Windows, not on Linux" report in the BlenderTools
+thread has this cause — several of them are people whose editor never started its socket
+at all. I am claiming that this is a mechanism that produces exactly that symptom, from
+exactly those defaults, and that it is invisible unless you vary the bind address and
+nothing else.
+
+**Fix:** set Multicast Bind Address to `0.0.0.0` on Linux. See the appendix for a script
+that tells you which of the seven possible failure points you are actually at.
+
 ---
 
 ## Trap 4: `ioctl(SIO_UDP_CONNRESET, 0)` is dead code, and the problem it "fixes" mostly does not exist
@@ -440,6 +486,71 @@ exception.
 
 ---
 
+## Appendix: a script that tells you which of the five you hit
+
+Reading five traps and guessing which one you hit is a bad use of an afternoon. The
+symptoms overlap: "no editor found" has at least four causes above, and the error message
+is the same for all of them.
+
+[`docs/diagnose-discovery.py`](https://github.com/rfioly/ue-remote-exec/blob/main/docs/diagnose-discovery.py)
+bisects it. Standard library only, no install, one file — it has to run inside whatever
+broken environment you are already in, so it cannot depend on anything:
+
+```bash
+curl -sO https://raw.githubusercontent.com/rfioly/ue-remote-exec/main/docs/diagnose-discovery.py
+python diagnose-discovery.py
+```
+
+It runs eight stages in order and stops being informative at the first failure, which is
+the answer:
+
+| Stage | What it proves |
+|---|---|
+| 0 | Whether this platform filters group delivery by bind address (the Linux/Windows split above) |
+| 1 | UDP 6766 can be bound at all, and with which reuse flag |
+| 2 | `IP_ADD_MEMBERSHIP` succeeds on the interface you named |
+| 3 | `IP_MULTICAST_TTL` is readable and non-zero |
+| 4 | `IP_MULTICAST_LOOP` is on |
+| 5 | `IP_MULTICAST_IF` is accepted **and** reports the address you set (it lies — see below) |
+| 6 | A ping actually leaves the socket and comes back; if an editor is running, it prints its `node_id` and `project_root` |
+| 7 | An `open_connection` gets a TCP dial-back, proving the direction of Trap 2 on your machine |
+
+Exit code `2` means your own socket is broken and the editor was never involved. `1` means
+the network is fine and the editor did not answer. `0` means the protocol works on this
+machine and the bug is in your tool.
+
+Two things it does that are worth copying into whatever you build:
+
+**It checks that `IP_MULTICAST_IF` was *usable*, not just *accepted*.** On Windows,
+`setsockopt` returns success and `getsockopt` echoes the address back for interfaces that
+cannot carry the datagram. Measured on one machine, same socket, only the outbound
+interface changing:
+
+| Outbound interface | `setsockopt` | Read back | Loopback copies received |
+|---|---|---|---|
+| `127.0.0.1` | ok | `127.0.0.1` | **0** |
+| `0.0.0.0` | ok | `0.0.0.0` | 1 |
+| real NIC `192.168.1.36` | ok | `192.168.1.36` | 1 |
+| Hyper-V `192.168.17.1` | ok | `192.168.17.1` | **0** |
+| nonexistent `192.0.2.99` | `WSAEADDRNOTAVAIL` | — | — |
+
+A successful `setsockopt` and a matching `getsockopt` prove nothing. Stage 6 is the only
+stage in this protocol that does, which is why the script sends before it declares
+victory.
+
+**Stage 7 sends `dest: ""`, not `dest: "*"`.** `FPythonScriptRemoteExecution::PassesReceiveFilter`
+(`PythonScriptRemoteExecution.cpp:122-125`) is `!Source.Equals(InNodeId) && (Dest.IsEmpty() || Dest.Equals(InNodeId))` — an
+empty `dest` means "everyone", and a literal `"*"` means "a node whose id is literally
+asterisk", which matches nothing. A wildcard there produces a diagnostic that silently
+tests nothing, which is worse than no diagnostic. GitHub code search finds `"dest":"*"` in
+31 repositories, and the engine's own client never sends it.
+
+I ran it on both platforms before writing this: seven of seven stages pass on Windows 10
+against a live UE 5.8.2 editor, and on Kali with a stub editor that speaks the same
+protocol. It is the only claim in this article I could test end to end on a real engine.
+
+---
+
 ## Summary
 
 | Symptom | Cause | Fix |
@@ -449,6 +560,7 @@ exception.
 | Client hangs on connect | Editor is the TCP client | Listen, send `open_connection`, accept |
 | Accept times out after 30s | Editor retries 6 × 5s | Re-send `open_connection` on each timeout |
 | Discovery finds nothing | `MulticastBindAddress` = `127.0.0.1` | Ping from loopback first |
+| Discovery finds nothing on Linux only | Receiver bound a specific address | Bind `0.0.0.0`; group traffic is filtered by bind address |
 | Discovery works locally only | `RemoteExecutionMulticastTtl` = 0 | Bind `0.0.0.0` **and** TTL ≥ 1, restart |
 | Pong never arrives | Reply is broadcast to the group | Bind 6766, `IP_ADD_MEMBERSHIP` |
 | `ConnectionResetError` on a UDP socket | ICMP from a **unicast** send | `except ConnectionResetError: continue` on recv |
@@ -463,10 +575,12 @@ Being straight with you about the state of the art:
 - **Trap 2** (TCP direction) has been described in several places.
 - **Trap 3** (bind address) is best covered by
   [sam-david/unreal-mcp PR #2](https://github.com/sam-david/unreal-mcp/pull/2), which
-  also has a cleaner measurement table. Two parts I have not seen elsewhere: the TTL as
+  also has a cleaner measurement table. Three parts I have not seen elsewhere: the TTL as
   an independent second switch (`RemoteExecutionMulticastTtl = 0`, so "remote" execution
-  is host-local until you change it too), and the corrupted comment in the BlenderTools
-  copy, which is where at least four other repositories vendored it from.
+  is host-local until you change it too), the corrupted comment in the BlenderTools copy
+  (where at least four other repositories vendored it from), and the platform split two
+  sections up — the same bind address filters group delivery on Linux and does not on
+  Windows, measured five times per cell on both.
 - **Trap 1** (the 8192 framing bug in Epic's own client) I could not find written down
   anywhere. GitHub code search for the constant in a remote-execution context returns
   nothing relevant, and no issue in any of the Unreal MCP repositories mentions 8192.
