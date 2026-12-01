@@ -24,7 +24,7 @@ Python > Enable Remote Execution* ticked. Close anything else that might hold
 UDP 6766 (a second client, a previous run of this script).
 
 Exit codes:
-    0  all seven stages passed
+    0  all eight stages passed (stage 0 plus the seven that follow)
     1  the network is fine, but no editor answered (settings / firewall / not running)
     2  the local socket is broken - the editor was never the problem
 
@@ -377,7 +377,7 @@ def main(argv=None):
         sock.close()
 
     print()
-    print("All seven stages passed. The protocol works on this machine.")
+    print("All eight stages passed. The protocol works on this machine.")
     print("If your tool still fails, the bug is in the tool, not the network.")
     return 0
 

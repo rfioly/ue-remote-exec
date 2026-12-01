@@ -175,6 +175,15 @@ If discovery works for your colleague on Windows and not for you on Linux with
 the same project settings, this is the first thing to rule out: set **Multicast
 Bind Address** to `0.0.0.0` and restart.
 
+macOS has a second, unrelated cause for the identical symptom, and it is not a
+multicast setting at all: since macOS 15, sending *and receiving* a multicast
+datagram requires the app to hold local network permission (Apple
+[TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)).
+Command-line tools run from Terminal are exempt; an app launched from Finder is
+not. The signature is that `diagnose-discovery.py`, run from a terminal, sees the
+editor while your own app does not. Fix in System Settings → Privacy & Security →
+Local Network.
+
 ### 4. `ioctl(SIO_UDP_CONNRESET, 0)` does not work, and mostly is not needed
 
 The folklore fix for Windows UDP is `sock.ioctl(SIO_UDP_CONNRESET, 0)`. It cannot

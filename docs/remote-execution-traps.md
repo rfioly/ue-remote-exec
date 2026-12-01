@@ -12,8 +12,10 @@ reference client**, it is reproducible in twenty lines, and as far as I can tell
 has written it down. I searched GitHub issues, Stack Overflow, dev.to and the Unreal
 forums. If you know of a writeup, tell me and I will link it.
 
-Everything below was measured on **UE 5.8.2 on Windows 10** against a live editor. Paths
-are relative to your engine root.
+Everything below was measured on **UE 5.8.2 on Windows 10** against a live editor, and
+re-measured on **Kali (kernel 7.1.5, Python 3.14)** against a stub editor when the point
+was a platform difference. Paths are relative to your engine root. There is exactly one
+section that I could not measure for lack of a Mac; it says so inside.
 
 ---
 
@@ -361,7 +363,71 @@ exactly those defaults, and that it is invisible unless you vary the bind addres
 nothing else.
 
 **Fix:** set Multicast Bind Address to `0.0.0.0` on Linux. See the appendix for a script
-that tells you which of the seven possible failure points you are actually at.
+that tells you which trap you are actually at.
+
+### On macOS the same symptom has a second, unrelated cause
+
+The BlenderTools threads end with two different people reporting success, and they had
+fixed two different things. One changed the bind address
+([`poly-hammer/BlenderTools#19`](https://github.com/poly-hammer/BlenderTools/issues/19),
+`jack-yao91`: *"The addon wasn't working until I changed the multicast bind address to
+`0.0.0.0` in both the unreal project and the `remote_execution.py`"*). The other had a
+**file** permission denial, not a network one — macOS was blocking UnrealEditor from
+reading the plugin directory the addon had been symlinked into:
+
+```
+System Policy: UnrealEditor(2036) deny(1) file-read-data
+  /Users/.../BlenderTools/send2ue/dependencies
+```
+
+Copying that directory into the engine's `Content/Python/` fixed it. Neither was wrong,
+and neither fix carries over to the other's machine.
+
+There is a third possibility in the same area that neither thread mentions, and it is
+documented by Apple rather than by Epic
+([TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)):
+**macOS 15 and later gate local network traffic behind a user permission**, the way iOS
+has since 14. From the operation table in that note:
+
+| Operation | Requires local network permission |
+|---|---|
+| Sending a UDP multicast | **yes** |
+| Receiving an incoming UDP multicast | **yes** |
+| Listening for and accepting incoming TCP connections | no |
+| Making an outgoing TCP connection | yes |
+
+Both halves of this protocol are gated. Four consequences, all of them from that note:
+
+1. **The first datagram is denied, not queued.** *"If the system presents a local network
+   alert in response to one of your local network operations, it may deny the operation
+   immediately, before the user has responded to the alert."* A discovery loop that sends
+   one ping and gives up loses that ping even after the user clicks Allow.
+
+2. **The exemption depends on how the process was started, not on what it is.** *"Command
+   line tools run from Terminal or over SSH, including any child processes they spawn"*
+   are exempt. Blender launched from Finder is not. This is exactly the shape of the
+   reports in that thread: `netstat` shows the editor listening on `127.0.0.1:6766`, the
+   address is right, and the client still receives nothing.
+
+3. **A short-lived process may never see a prompt.** The note lists a known issue
+   (FB16131937) where *"macOS fails to display the local network alert when a process with
+   a very short lifespan performs a local network operation"*. A diagnostic that runs for
+   two seconds, prints "no editor found", and exits can be reporting a denial it was never
+   asked about — no dialog, no log line.
+
+4. **There is no per-app reset you can rely on.** The note says the ability to remove
+   individual entries from the Local Network list arrived later than the permission itself;
+   on the versions where it is missing, you change user accounts or restore a snapshot to
+   test a decision again.
+
+The script in the appendix is a command-line tool, so on macOS it is exempt where your app
+is not. **Stage 6 answering while your own tool does not is the signature of this problem,
+not of a broken network.** The fix is System Settings → Privacy & Security → Local
+Network.
+
+I have no Mac, so this section is sourced rather than measured — the only one in this post
+where that is true. What I can contribute is the discriminating observation, which is what
+stage 6 gives you.
 
 ---
 
@@ -545,7 +611,7 @@ asterisk", which matches nothing. A wildcard there produces a diagnostic that si
 tests nothing, which is worse than no diagnostic. GitHub code search finds `"dest":"*"` in
 31 repositories, and the engine's own client never sends it.
 
-I ran it on both platforms before writing this: seven of seven stages pass on Windows 10
+I ran it on both platforms before writing this: eight of eight stages pass on Windows 10
 against a live UE 5.8.2 editor, and on Kali with a stub editor that speaks the same
 protocol. It is the only claim in this article I could test end to end on a real engine.
 
@@ -561,6 +627,7 @@ protocol. It is the only claim in this article I could test end to end on a real
 | Accept times out after 30s | Editor retries 6 × 5s | Re-send `open_connection` on each timeout |
 | Discovery finds nothing | `MulticastBindAddress` = `127.0.0.1` | Ping from loopback first |
 | Discovery finds nothing on Linux only | Receiver bound a specific address | Bind `0.0.0.0`; group traffic is filtered by bind address |
+| Discovery finds nothing on macOS only, and the same settings work when launched from Terminal | macOS 15 local network permission (multicast send **and** receive are gated) | System Settings → Privacy & Security → Local Network |
 | Discovery works locally only | `RemoteExecutionMulticastTtl` = 0 | Bind `0.0.0.0` **and** TTL ≥ 1, restart |
 | Pong never arrives | Reply is broadcast to the group | Bind 6766, `IP_ADD_MEMBERSHIP` |
 | `ConnectionResetError` on a UDP socket | ICMP from a **unicast** send | `except ConnectionResetError: continue` on recv |
@@ -581,6 +648,14 @@ Being straight with you about the state of the art:
   (where at least four other repositories vendored it from), and the platform split two
   sections up — the same bind address filters group delivery on Linux and does not on
   Windows, measured five times per cell on both.
+- **The macOS section** is the one place where the BlenderTools threads already have both
+  answers, in the same thread, from two different people, neither of whom knew about the
+  other's. What is missing there is not a fix but a way to tell the two apart, and the
+  Apple note that explains a third possibility nobody in those threads raised: multicast
+  send *and* receive both require local network permission from macOS 15 on, so "the
+  editor is listening and I still get nothing" has a documented cause that has nothing to
+  do with multicast settings at all. I have no Mac; that part is sourced, not measured,
+  and I say so in the section.
 - **Trap 1** (the 8192 framing bug in Epic's own client) I could not find written down
   anywhere. GitHub code search for the constant in a remote-execution context returns
   nothing relevant, and no issue in any of the Unreal MCP repositories mentions 8192.
