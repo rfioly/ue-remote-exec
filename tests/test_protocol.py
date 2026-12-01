@@ -183,3 +183,66 @@ def test_cli_reports_a_missing_editor_without_a_traceback():
     assert code == 1
     assert "Traceback" not in text
     assert "Is the editor running" in text
+
+
+def test_the_source_never_uses_the_ioctl_that_cannot_work():
+    """socket.ioctl() rejects SIO_UDP_CONNRESET, so the call must not come back.
+
+    Regression guard: the original code was `sock.ioctl(SIO_UDP_CONNRESET, 0)`
+    wrapped in `except (OSError, AttributeError, ValueError)`, which meant it
+    silently did nothing for its entire life.
+    """
+    import pathlib
+    source = pathlib.Path(ure.__file__).read_text(encoding="utf-8")
+    offenders = [
+        line.strip()
+        for line in source.splitlines()
+        if "ioctl(" in line and "SIO_UDP_CONNRESET" in line and not line.strip().startswith("#")
+    ]
+    assert not offenders, "socket.ioctl() cannot do this; use WSAIoctl: %r" % offenders
+
+
+def test_disable_udp_conn_reset_tolerates_any_socket():
+    """It must never raise, even if the platform branch does nothing."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        ure._disable_udp_conn_reset(sock)
+    finally:
+        sock.close()
+
+
+def test_extract_json_objects_takes_bytes_not_str():
+    """Calling it with str raises AttributeError inside; document the contract."""
+    payload = b'{"a":1}'
+    objects, leftover = ure.extract_json_objects(payload)
+    assert objects == [{"a": 1}] and leftover == b""
+    try:
+        ure.extract_json_objects('{"a":1}')
+    except AttributeError:
+        pass
+    else:
+        raise AssertionError("expected AttributeError for str input")
+
+
+def test_extract_json_objects_survives_any_chunking_of_a_8192_byte_message():
+    """Epic's client stops on `len(part) < 8192`; ours must not care about size.
+
+    The reference implementation in remote_execution.py reads with recv(8192)
+    and treats "fewer bytes than the buffer size" as end-of-message. A result
+    that is exactly 8192 bytes therefore never terminates. Feed the same frame
+    in every awkward chunking and confirm we always get exactly one object.
+    """
+    frame = json.dumps(
+        {"type": "command_result", "data": "x" * 8192}
+    ).encode("utf-8")
+    assert len(frame) > 8192, "the point of this test is a frame larger than the buffer"
+
+    for chunk in (1, 7, 4096, 8192, 8191, 100000):
+        pending = b""
+        found = []
+        for i in range(0, len(frame), chunk):
+            objects, pending = ure.extract_json_objects(pending + frame[i:i + chunk])
+            found.extend(objects)
+        assert len(found) == 1, "chunk=%d produced %d objects" % (chunk, len(found))
+        assert pending == b"", "chunk=%d left %d bytes behind" % (chunk, len(pending))
+        assert found[0]["data"] == "x" * 8192

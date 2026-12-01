@@ -34,6 +34,10 @@ for actor in sub.get_all_level_actors()[:5]:
 
 ## Install
 
+The long version of all four traps — with line numbers into the 5.8 source, and a
+note on which ones nobody else has written down — is in
+[docs/remote-execution-traps.md](https://github.com/rfioly/ue-remote-exec/blob/main/docs/remote-execution-traps.md).
+
 ```bash
 pip install ue-remote-exec
 ```
@@ -53,11 +57,11 @@ ue-remote discover
 ue-remote exec "import unreal; print(unreal.SystemLibrary.get_engine_version())"
 ```
 
-## The two things that go wrong
+## The four things that go wrong
 
-These are not bugs in this library; they are properties of the channel. Both were
-established by reading `PythonScriptRemoteExecution.cpp` in UE 5.8, and both cost
-me an afternoon.
+These are not bugs in this library; they are properties of the channel. All four
+were established by reading the 5.8 source rather than the documentation, which
+covers none of them. Each one cost me an afternoon.
 
 ### 1. The TCP direction is inverted
 
@@ -101,10 +105,29 @@ Two corollaries worth knowing:
   the requester. You must call `IP_ADD_MEMBERSHIP` yourself *and* bind port 6766.
   Multicast delivery matches on group address plus port, so binding a random port
   receives nothing.
-- On Windows, sending UDP to a port nobody is listening on earns an ICMP
-  port-unreachable, which surfaces as `WSAECONNRESET` (10054) on the *next*
-  `recvfrom` and kills the receive loop. This library disables it with
-  `SIO_UDP_CONNRESET`. Omit that and discovery works exactly once.
+### 3. `ioctl(SIO_UDP_CONNRESET, 0)` does not work, and mostly is not needed
+
+The folklore fix for Windows UDP is `sock.ioctl(SIO_UDP_CONNRESET, 0)`. It cannot
+work: CPython's `socket.ioctl()` accepts exactly three control codes —
+`SIO_RCVALL`, `SIO_KEEPALIVE_VALS`, `SIO_LOOPBACK_FAST_PATH` — and raises
+`ValueError: invalid ioctl command 2550136844` for anything else. The `except
+OSError` that usually wraps it does not even catch that.
+
+And the problem it claims to solve barely exists here. ICMP port-unreachable
+comes from **unicast** sends; discovery only ever sends to the multicast group.
+So the thing that actually keeps the receive loop alive is treating
+`ConnectionResetError` as "nothing yet" on the `recvfrom` side — which is what
+this library does. `_disable_udp_conn_reset()` still calls `WSAIoctl` directly
+for the unicast cases, but it is belt-and-braces, not the mechanism.
+
+### 4. The reference client hangs on a message of exactly 8192 bytes
+
+`remote_execution.py` — Epic's own client, shipped inside the plugin — reads a
+frame with `recv(8192)` and stops when it gets back **fewer than** 8192 bytes.
+A `command_result` of exactly 8192 bytes therefore never terminates the loop; a
+result split across reads gives `Unterminated string`; two queued results give
+`Extra data`. `extract_json_objects()` here counts braces instead, so it does not
+care how the bytes land.
 
 ## API
 
@@ -135,6 +158,10 @@ characters, and hands back the incomplete remainder for the next read. That
 detail matters — a `command_result` whose `result` is itself dict-shaped used to
 swallow the rest of the stream.
 
+It takes `bytes`, not `str`: pass it the raw buffer and append whatever leftover
+it returns to the next read. Do not decide completeness by size — that is exactly
+the bug described in trap 4 above.
+
 ## What this is not
 
 - Not a tool layer. It sends strings of Python and returns stdout. If you want
@@ -149,14 +176,20 @@ swallow the rest of the stream.
 ## Tests
 
 ```bash
-python tests/run_all.py      # 16 tests, zero dependencies
+python tests/run_all.py      # 21 tests, zero dependencies
 ```
 
-The suite covers payload shapes, GUID source ids, JSON framing (concatenated
-objects, partial reads, braces and escaped quotes inside strings), the loopback-
-first strategy order, and a real multicast socket bind. It does not need an
-editor; nothing in it fakes a discovery reply, because a fake reply would prove
-nothing about whether the real one is parsed correctly.
+The suite covers payload shapes, GUID source ids, JSON framing under every
+chunking from 1 byte to 100 KB (concatenated objects, partial reads, braces and
+escaped quotes inside strings), the loopback-first strategy order, and a real
+multicast socket bind. It does not need an editor; nothing in it fakes a
+discovery reply, because a fake reply would prove nothing about whether the real
+one is parsed correctly.
+
+Two tests exist only to keep a mistake from coming back: one asserts the source
+contains no `socket.ioctl()` call carrying `SIO_UDP_CONNRESET`, the other asserts
+`extract_json_objects()` returns exactly one object for a frame larger than 8192
+bytes no matter how it is split.
 
 ## License
 

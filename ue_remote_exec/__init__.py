@@ -89,10 +89,49 @@ VERSION = 1
 MULTICAST_GROUP = "239.0.0.1"
 MULTICAST_PORT = 6766
 
-# 0x9800000C = SIO_UDP_CONNRESET. On Windows, sending UDP to a port nobody listens
-# on earns an ICMP port-unreachable, which the stack surfaces as WSAECONNRESET
-# (10054) on the *next* recvfrom and aborts the receive loop. Must be turned off.
+# 0x9800000C = SIO_UDP_CONNRESET. Kept here as documentation of intent only --
+# see _disable_udp_conn_reset() for why socket.ioctl() cannot be used.
 SIO_UDP_CONNRESET = 0x9800000C
+
+
+def _disable_udp_conn_reset(sock):
+    """Tell Windows to stop reporting ICMP port-unreachable on this UDP socket.
+
+    The obvious implementation does not work. CPython's socket.ioctl() accepts
+    exactly three control codes -- SIO_RCVALL, SIO_KEEPALIVE_VALS and
+    SIO_LOOPBACK_FAST_PATH -- and rejects everything else with
+    ``ValueError: invalid ioctl command``. SIO_UDP_CONNRESET is not one of the
+    three, so ``sock.ioctl(0x9800000C, 0)`` raises instead of doing anything,
+    and the usual ``except OSError`` around it does not even catch it.
+
+    So call WSAIoctl directly. Failure is tolerated: the receive loops already
+    treat ConnectionResetError as "no data yet", which is all this was ever
+    buying us.
+    """
+    if not sys.platform.startswith("win"):
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+    except ImportError:  # pragma: no cover - ctypes is always present on CPython
+        return
+    try:
+        ws2 = ctypes.WinDLL("ws2_32", use_last_error=True)
+        ws2.WSAIoctl.argtypes = [
+            ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+            ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+            ctypes.c_void_p, ctypes.c_void_p,
+        ]
+        ws2.WSAIoctl.restype = ctypes.c_int
+        disabled = wintypes.BOOL(False)
+        returned = wintypes.DWORD(0)
+        ws2.WSAIoctl(
+            ctypes.c_void_p(int(sock.fileno())), SIO_UDP_CONNRESET,
+            ctypes.byref(disabled), ctypes.sizeof(disabled),
+            None, 0, ctypes.byref(returned), None, None,
+        )
+    except Exception:
+        pass
 
 
 def make_source_id() -> str:
@@ -160,10 +199,7 @@ def make_multicast_socket(bind_addr: str, iface: str | None, group: str, port: i
     """
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    try:
-        sock.ioctl(SIO_UDP_CONNRESET, 0)      # keep ICMP reflections from killing recv
-    except (OSError, AttributeError, ValueError):
-        pass
+    _disable_udp_conn_reset(sock)
 
     sock.bind((bind_addr, port))
 
