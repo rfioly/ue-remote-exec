@@ -3,43 +3,33 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [0.2.0] — 2026-12-01
+## [0.3.1] — 2026-12-01
 
-Correctness and documentation. Nine new tests, no API changes.
+Documentation only. No code changes.
 
-### Fixed
+### Documented
 
-- **`sock.ioctl(SIO_UDP_CONNRESET, 0)` was dead code.** CPython's
-  `socket.ioctl()` supports exactly three control codes — `SIO_RCVALL`,
-  `SIO_KEEPALIVE_VALS`, `SIO_LOOPBACK_FAST_PATH` — and raises
-  `ValueError: invalid ioctl command 2550136844` for anything else. The call was
-  wrapped in `except (OSError, AttributeError, ValueError)`, so it raised and
-  was swallowed on every invocation since 0.1.0. Replaced with a direct
-  `WSAIoctl` call through `ctypes`, which does return `0`. Failure is still
-  tolerated: `except ConnectionResetError: continue` in the receive loop is what
-  actually keeps discovery alive, and always was.
-
-### Changed
-
-- **`docs/two-protocol-traps.md` → `docs/remote-execution-traps.md`**, and two
-  traps became five. The new first trap is, as far as I can find, written down
-  nowhere else: Epic's own client
-  (`Engine/Plugins/Experimental/PythonScriptPlugin/Content/Python/remote_execution.py`,
-  649 lines of pure stdlib that the plugin's `SphinxDocs` never mentions) decides
-  a frame is complete when `recv(8192)` returns fewer than 8192 bytes. A
-  `command_result` of exactly 8192 bytes hangs it forever; an awkward split gives
-  `Unterminated string`; two queued results give `Extra data`.
-- **README's "things that go wrong" section went from two to four**, and dropped
-  the claim that `SIO_UDP_CONNRESET` is what keeps the receive loop alive. ICMP
-  port-unreachable comes from *unicast* sends; discovery only ever sends to the
-  multicast group, so that error was never going to arrive.
-
-### Added
-
-- `tests/test_protocol.py` grew four tests: the ioctl line must not come back,
-  `_disable_udp_conn_reset()` must never raise, `extract_json_objects()` takes
-  `bytes`, and a frame larger than 8192 bytes must parse identically under every
-  chunking from 1 byte to 100 KB.
+- **The macOS half of "no editor found" is not a multicast setting.** From
+  macOS 15 on, Apple gates local network traffic behind a user permission, and
+  the operation table in
+  [TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
+  lists *sending a UDP multicast* and *receiving an incoming UDP multicast* as
+  both requiring it, while *listening for and accepting incoming TCP
+  connections* does not. Both halves of this protocol are gated, independently.
+  Terminal and SSH children are exempt from the permission and Finder-launched
+  apps are not, the first datagram is denied rather than queued, and a
+  very short-lived process may never be shown the prompt at all (FB16131937).
+  That makes stage 6 of `diagnose-discovery.py` the discriminator: if the script
+  run from a terminal sees the editor and your app does not, the app has the
+  permission problem, not the network.
+- This is the only claim in the article I could not measure — no Mac — and the
+  section and README both say so explicitly. Everything else in it was measured
+  on Windows 10 against a live 5.8.2 editor and on Kali 7.1.5 against a stub.
+- The article now also separates the two fixes recorded in the BlenderTools
+  threads, which are answers to two different problems: the multicast bind
+  address (discovery) and a macOS TCC `file-read-data` denial on a symlinked
+  plugin directory (not network at all). Neither fix transfers to the other
+  machine, which is why that thread has been open since 2023.
 
 ## [0.3.0] — 2026-12-01
 
@@ -99,6 +89,45 @@ longest-running bug report in this ecosystem.
   `IP_MULTICAST_IF`-is-accepted-but-unusable table, and why stage 7 must send an
   empty `dest`.
 
+## [0.2.0] — 2026-12-01
+
+Correctness and documentation. Nine new tests, no API changes.
+
+### Fixed
+
+- **`sock.ioctl(SIO_UDP_CONNRESET, 0)` was dead code.** CPython's
+  `socket.ioctl()` supports exactly three control codes — `SIO_RCVALL`,
+  `SIO_KEEPALIVE_VALS`, `SIO_LOOPBACK_FAST_PATH` — and raises
+  `ValueError: invalid ioctl command 2550136844` for anything else. The call was
+  wrapped in `except (OSError, AttributeError, ValueError)`, so it raised and
+  was swallowed on every invocation since 0.1.0. Replaced with a direct
+  `WSAIoctl` call through `ctypes`, which does return `0`. Failure is still
+  tolerated: `except ConnectionResetError: continue` in the receive loop is what
+  actually keeps discovery alive, and always was.
+
+### Changed
+
+- **`docs/two-protocol-traps.md` → `docs/remote-execution-traps.md`**, and two
+  traps became five. The new first trap is, as far as I can find, written down
+  nowhere else: Epic's own client
+  (`Engine/Plugins/Experimental/PythonScriptPlugin/Content/Python/remote_execution.py`,
+  649 lines of pure stdlib that the plugin's `SphinxDocs` never mentions) decides
+  a frame is complete when `recv(8192)` returns fewer than 8192 bytes. A
+  `command_result` of exactly 8192 bytes hangs it forever; an awkward split gives
+  `Unterminated string`; two queued results give `Extra data`.
+- **README's "things that go wrong" section went from two to four**, and dropped
+  the claim that `SIO_UDP_CONNRESET` is what keeps the receive loop alive. ICMP
+  port-unreachable comes from *unicast* sends; discovery only ever sends to the
+  multicast group, so that error was never going to arrive.
+
+### Added
+
+- `tests/test_protocol.py` grew four tests: the ioctl line must not come back,
+  `_disable_udp_conn_reset()` must never raise, `extract_json_objects()` takes
+  `bytes`, and a frame larger than 8192 bytes must parse identically under every
+  chunking from 1 byte to 100 KB.
+
+[0.3.1]: https://github.com/rfioly/ue-remote-exec/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/rfioly/ue-remote-exec/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/rfioly/ue-remote-exec/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/rfioly/ue-remote-exec/releases/tag/v0.1.0
