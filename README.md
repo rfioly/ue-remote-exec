@@ -4,10 +4,11 @@ Talk to a running Unreal Engine 5 editor from plain Python, over the editor's
 built-in Python Remote Execution channel. **No C++ plugin, no project changes, no
 editor restart beyond enabling the built-in switch.**
 
-[![PyPI](https://img.shields.io/badge/pypi-ue--remote--exec-blue)](https://pypi.org/project/ue-remote-exec/)
-[![Python](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue)](https://pypi.org/project/ue-remote-exec/)
-[![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)](pyproject.toml)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![CI](https://github.com/rfioly/ue-remote-exec/actions/workflows/ci.yml/badge.svg)](https://github.com/rfioly/ue-remote-exec/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/ue-remote-exec.svg)](https://pypi.org/project/ue-remote-exec/)
+[![Python](https://img.shields.io/pypi/pyversions/ue-remote-exec.svg)](https://pypi.org/project/ue-remote-exec/)
+[![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)](https://github.com/rfioly/ue-remote-exec/blob/main/pyproject.toml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/rfioly/ue-remote-exec/blob/main/LICENSE)
 
 This is the transport layer extracted from
 [ue5-editor-agent](https://github.com/rfioly/ue5-editor-agent), where it drives 31
@@ -159,4 +160,4 @@ nothing about whether the real one is parsed correctly.
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE).
+Apache-2.0. See [LICENSE](https://github.com/rfioly/ue-remote-exec/blob/main/LICENSE).
